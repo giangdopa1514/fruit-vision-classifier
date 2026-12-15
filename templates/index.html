@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ProduceVision AI — Fruit &amp; Vegetable Classifier</title>
+    <link rel="stylesheet" href="/static/css/styles.css">
+</head>
+<body data-initial-tab="{{ active_tab }}">
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand">
+                <div class="brand-mark" aria-hidden="true">PV</div>
+                <div>
+                    <div class="brand-name">ProduceVision AI</div>
+                    <div class="brand-sub">EfficientNetB0 + MobileNetV2 &middot; {{ num_classes }} Classes</div>
+                </div>
+            </div>
+
+            <nav class="nav-tabs" aria-label="Primary Navigation">
+                <button class="nav-tab" data-tab="classify" type="button">Classify &amp; Compare</button>
+                <button class="nav-tab" data-tab="gradcam" type="button">Grad-CAM XAI</button>
+                <button class="nav-tab" data-tab="webcam" type="button">Live Webcam</button>
+                <button class="nav-tab" data-tab="classes" type="button">Supported Classes</button>
+            </nav>
+
+            <div class="topbar-actions">
+                <span class="status-pill" id="health-pill" title="Backend model status">
+                    <span class="status-dot"></span>
+                    <span id="health-text">Ready</span>
+                </span>
+                <a class="api-link" href="/docs" target="_blank" rel="noopener">API Docs</a>
+            </div>
+        </div>
+    </header>
+
+    <main class="container">
+        <!-- TAB 1: CLASSIFY & COMPARE -->
+        <section class="tab-panel" id="panel-classify">
+            <div class="grid-two">
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Upload Produce Image</h2>
+                        <span class="badge badge-neutral">PNG &middot; JPG &middot; WEBP</span>
+                    </div>
+
+                    <div class="dropzone" id="classify-dropzone" tabindex="0" role="button" aria-label="Upload image by clicking or dragging">
+                        <input type="file" id="classify-file-input" accept="image/*" hidden>
+                        <div class="dropzone-placeholder" id="classify-placeholder">
+                            <div class="dropzone-icon">&#128247;</div>
+                            <p class="dropzone-title">Drop an image here or click to browse</p>
+                            <p class="dropzone-hint">Supports up to 10 MB &middot; Automatic EXIF &amp; alpha handling</p>
+                        </div>
+                        <img id="classify-preview" class="preview-img hidden" alt="Selected produce preview">
+                    </div>
+
+                    <div class="controls-row">
+                        <label class="inline-control" for="topk-select">
+                            Top-K results
+                            <select id="topk-select">
+                                <option value="3">Top 3</option>
+                                <option value="5" selected>Top 5</option>
+                                <option value="10">Top 10</option>
+                            </select>
+                        </label>
+                        <button class="btn btn-primary" id="run-classify-btn" type="button" disabled>
+                            Analyze Image
+                        </button>
+                    </div>
+
+                    <div class="samples-block">
+                        <div class="samples-header">
+                            <span>Quick Demo Samples</span>
+                            <span class="muted">Click any sample to classify immediately</span>
+                        </div>
+                        <div class="samples-grid">
+                            {% for sample in samples %}
+                            <button
+                                class="sample-chip"
+                                type="button"
+                                data-sample-url="{{ sample.url }}"
+                                data-sample-name="{{ sample.filename }}"
+                            >
+                                <img src="{{ sample.url }}" alt="{{ sample.label }}" loading="lazy">
+                                <span>{{ sample.label }}</span>
+                            </button>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Classification Results</h2>
+                        <span class="badge badge-accent hidden" id="classify-latency"></span>
+                    </div>
+
+                    <div id="classify-empty" class="empty-state">
+                        <p>Upload an image or click a sample on the left to compare <strong>Ensemble</strong>, <strong>EfficientNetB0</strong>, and <strong>MobileNetV2</strong> predictions.</p>
+                    </div>
+
+                    <div id="classify-loading" class="loading-state hidden">
+                        <div class="spinner"></div>
+                        <p>Running dual-backbone inference...</p>
+                    </div>
+
+                    <div id="classify-error" class="alert-error hidden"></div>
+
+                    <div id="classify-results" class="hidden">
+                        <div class="verdict-banner">
+                            <div>
+                                <div class="verdict-kicker">Weighted Ensemble Verdict (60% EffNet / 40% MobileNet)</div>
+                                <div class="verdict-title" id="verdict-label">-</div>
+                                <div class="verdict-meta">
+                                    <span class="badge badge-green" id="verdict-category">-</span>
+                                    <span class="muted" id="verdict-dimensions"></span>
+                                </div>
+                            </div>
+                            <div class="verdict-score">
+                                <div class="score-value" id="verdict-confidence">-</div>
+                                <div class="score-caption">Confidence</div>
+                            </div>
+                        </div>
+
+                        <div class="model-tabs">
+                            <button class="model-tab active" data-model-view="ensemble" type="button">Ensemble</button>
+                            <button class="model-tab" data-model-view="efficientnet" type="button">EfficientNetB0</button>
+                            <button class="model-tab" data-model-view="mobilenet" type="button">MobileNetV2</button>
+                        </div>
+
+                        <div id="bars-container" class="bars-container"></div>
+
+                        <div class="cross-action">
+                            <button class="btn btn-secondary" id="send-to-gradcam-btn" type="button">
+                                Inspect Grad-CAM Heatmap for this Image &rarr;
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 2: GRAD-CAM EXPLAINABILITY -->
+        <section class="tab-panel hidden" id="panel-gradcam">
+            <div class="card">
+                <div class="card-header">
+                    <div>
+                        <h2>Grad-CAM Visual Explainability</h2>
+                        <p class="muted">Visualize which spatial regions drove each CNN backbone's classification decision.</p>
+                    </div>
+                    <span class="badge badge-accent hidden" id="gradcam-latency"></span>
+                </div>
+
+                <div class="gradcam-toolbar">
+                    <div class="toolbar-group">
+                        <label class="btn btn-secondary" for="gradcam-file-input">
+                            Choose Image
+                            <input type="file" id="gradcam-file-input" accept="image/*" hidden>
+                        </label>
+                        <span class="muted" id="gradcam-filename">No image selected (or reuse from Classify tab)</span>
+                    </div>
+
+                    <div class="toolbar-group">
+                        <label class="inline-control" for="gradcam-model-select">
+                            Backbone
+                            <select id="gradcam-model-select">
+                                <option value="efficientnet" selected>EfficientNetB0 (top_conv)</option>
+                                <option value="mobilenet">MobileNetV2 (out_relu)</option>
+                            </select>
+                        </label>
+
+                        <label class="inline-control" for="gradcam-alpha">
+                            Opacity <span id="gradcam-alpha-val">45%</span>
+                            <input type="range" id="gradcam-alpha" min="15" max="85" value="45">
+                        </label>
+
+                        <button class="btn btn-primary" id="run-gradcam-btn" type="button" disabled>
+                            Generate Heatmap
+                        </button>
+                    </div>
+                </div>
+
+                <div id="gradcam-empty" class="empty-state">
+                    <p>Select an image (or use the one from the Classify tab) to render side-by-side Grad-CAM saliency maps.</p>
+                </div>
+
+                <div id="gradcam-loading" class="loading-state hidden">
+                    <div class="spinner"></div>
+                    <p>Computing gradients and saliency overlay...</p>
+                </div>
+
+                <div id="gradcam-error" class="alert-error hidden"></div>
+
+                <div id="gradcam-results" class="hidden">
+                    <div class="gradcam-grid">
+                        <figure class="visual-card">
+                            <figcaption>Normalized Input</figcaption>
+                            <img id="gradcam-orig-img" alt="Original normalized input">
+                        </figure>
+                        <figure class="visual-card">
+                            <figcaption>
+                                Grad-CAM Overlay &middot; Target: <strong id="gradcam-target-label">-</strong>
+                                (<span id="gradcam-target-conf">-</span>)
+                            </figcaption>
+                            <img id="gradcam-heat-img" alt="Grad-CAM heatmap overlay">
+                        </figure>
+                    </div>
+
+                    <div class="gradcam-classes">
+                        <div class="samples-header">
+                            <span>Click any top prediction to inspect its specific Grad-CAM activation:</span>
+                        </div>
+                        <div id="gradcam-top-chips" class="chip-row"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 3: LIVE WEBCAM -->
+        <section class="tab-panel hidden" id="panel-webcam">
+            <div class="grid-two">
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Browser Live Camera</h2>
+                        <span class="badge badge-neutral" id="webcam-status-badge">Camera Off</span>
+                    </div>
+
+                    <div class="webcam-stage">
+                        <video id="webcam-video" autoplay playsinline muted class="hidden"></video>
+                        <canvas id="webcam-canvas" hidden></canvas>
+                        <div id="webcam-placeholder" class="empty-state">
+                            <p>Click <strong>Start Camera</strong> to classify produce directly from your browser webcam. Hardware access stops automatically when paused or switching tabs.</p>
+                        </div>
+                    </div>
+
+                    <div class="controls-row">
+                        <button class="btn btn-primary" id="webcam-toggle-btn" type="button">Start Camera</button>
+                        <button class="btn btn-secondary" id="webcam-snap-btn" type="button" disabled>Single Snapshot</button>
+                        <label class="inline-control" for="webcam-interval">
+                            Interval
+                            <select id="webcam-interval">
+                                <option value="600">0.6s</option>
+                                <option value="1000" selected>1.0s</option>
+                                <option value="2000">2.0s</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div id="webcam-error" class="alert-error hidden"></div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Realtime Stream Verdict</h2>
+                        <span class="badge badge-accent hidden" id="webcam-latency"></span>
+                    </div>
+                    <div id="webcam-results-empty" class="empty-state">
+                        <p>Start the camera to stream live top-3 predictions from the Ensemble model.</p>
+                    </div>
+                    <div id="webcam-results" class="hidden">
+                        <div class="verdict-banner">
+                            <div>
+                                <div class="verdict-kicker">Live Ensemble Prediction</div>
+                                <div class="verdict-title" id="webcam-top-label">-</div>
+                                <span class="badge badge-green" id="webcam-top-cat">-</span>
+                            </div>
+                            <div class="verdict-score">
+                                <div class="score-value" id="webcam-top-conf">-</div>
+                                <div class="score-caption">Confidence</div>
+                            </div>
+                        </div>
+                        <div id="webcam-bars" class="bars-container"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 4: SUPPORTED CLASSES -->
+        <section class="tab-panel hidden" id="panel-classes">
+            <div class="card">
+                <div class="card-header">
+                    <div>
+                        <h2>Supported Produce Taxonomy ({{ num_classes }} Classes)</h2>
+                        <p class="muted">Filter by category or search class names used by the inference pipeline.</p>
+                    </div>
+                    <div class="filter-group">
+                        <input type="search" id="class-search" class="search-input" placeholder="Search classes (e.g. mango, garlic)...">
+                        <button class="filter-pill active" data-cat="All" type="button">All</button>
+                        <button class="filter-pill" data-cat="Fruit" type="button">Fruits</button>
+                        <button class="filter-pill" data-cat="Vegetable" type="button">Vegetables</button>
+                    </div>
+                </div>
+
+                <div class="classes-grid" id="classes-grid">
+                    {% for item in classes %}
+                    <div class="class-card" data-name="{{ item.label | lower }}" data-cat="{{ item.category }}">
+                        <div class="class-name">{{ item.label }}</div>
+                        <div class="class-meta">
+                            <span class="badge {{ 'badge-green' if 'Fruit' in item.category else 'badge-neutral' }}">{{ item.category }}</span>
+                            <code>{{ item.raw_label }}</code>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script src="/static/js/app.js"></script>
+</body>
+</html>

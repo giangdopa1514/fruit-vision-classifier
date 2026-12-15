@@ -1,0 +1,10 @@
+[project]
+name = "fruit-vision-classifier"
+version = "2.0.0"
+description = "Dual-backbone fruit & vegetable classifier with FastAPI, TensorFlow/Keras, and Grad-CAM XAI."
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
